@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geoportal · Capas desde Supabase</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --tinta:#0f172a; --gris:#64748b; --linea:#e2e8f0;
+    --urbano:#B45309; --urbano-fill:#F0A63C;
+    --p1:#08306B; --p2:#2171B5; --p3:#4292C6; --p4:#9ECAE1;
+    --aire:#7B1FA2; --ok:#15803d;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:var(--tinta);background:#f8fafc}
+  #map{position:absolute;inset:0;background:#eef2f6}
+
+  /* ---------- Encabezado ---------- */
+  header{
+    position:absolute;top:14px;left:14px;z-index:1000;max-width:min(420px,calc(100% - 28px));
+    background:rgba(255,255,255,.94);backdrop-filter:blur(8px);
+    border:1px solid var(--linea);border-radius:12px;
+    box-shadow:0 8px 24px rgba(15,23,42,.10);padding:14px 16px;
+  }
+  header h1{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
+  header p{margin:3px 0 0;font-size:11.5px;color:var(--gris);line-height:1.45}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .chip{font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:#f1f5f9;color:#334155;border:1px solid var(--linea)}
+  .chip b{font-weight:700}
+  .vivo{display:inline-flex;align-items:center;gap:5px}
+  .punto{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(21,128,61,.55);animation:latido 2s infinite}
+  @keyframes latido{
+    0%{box-shadow:0 0 0 0 rgba(21,128,61,.5)}
+    70%{box-shadow:0 0 0 6px rgba(21,128,61,0)}
+    100%{box-shadow:0 0 0 0 rgba(21,128,61,0)}
+  }
+  .barra{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+  #recargar{
+    font:inherit;font-size:11px;font-weight:600;color:#334155;background:#fff;
+    border:1px solid var(--linea);border-radius:7px;padding:4px 9px;cursor:pointer;transition:.15s;
+  }
+  #recargar:hover{background:#0f172a;color:#fff;border-color:#0f172a}
+  #recargar:disabled{opacity:.45;cursor:wait}
+  #actualizado{font-size:10px;color:#94a3b8}
+
+  /* ---------- Leyenda ---------- */
+  #leyenda{
+    position:absolute;left:14px;bottom:14px;z-index:1000;width:252px;
+    background:rgba(255,255,255,.95);backdrop-filter:blur(8px);
+    border:1px solid var(--linea);border-radius:12px;
+    box-shadow:0 8px 24px rgba(15,23,42,.10);overflow:hidden;font-size:11.5px;
+  }
+  #leyenda .cab{display:flex;justify-content:space-between;align-items:center;
+    padding:9px 12px;border-bottom:1px solid var(--linea);cursor:pointer;user-select:none}
+  #leyenda .cab span{font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#475569}
+  #leyenda .cuerpo{padding:10px 12px 12px;display:block}
+  #leyenda.plegada .cuerpo{display:none}
+  .grupo{margin-bottom:11px}
+  .grupo:last-child{margin-bottom:0}
+  .grupo h3{margin:0 0 6px;font-size:11px;font-weight:700;color:#334155;display:flex;align-items:center;gap:6px}
+  .muestra{display:inline-block;flex:0 0 auto}
+  .fila{display:flex;align-items:center;gap:8px;padding:2px 0;color:#475569}
+  .fila .etq{flex:1}
+  .fila .num{font-variant-numeric:tabular-nums;color:#94a3b8;font-size:10.5px}
+  .pt{border-radius:50%;border:1.5px solid #fff;box-shadow:0 0 0 1px rgba(15,23,42,.22)}
+  .area{width:20px;height:12px;border:1px solid var(--urbano);background:var(--urbano-fill);opacity:.85;border-radius:2px}
+  .avion{width:18px;height:18px;border-radius:50%;background:#fff;border:1px solid #d8b4e2;
+    display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--aire);line-height:1;
+    box-shadow:0 1px 2px rgba(15,23,42,.2)}
+  .nota{margin-top:10px;padding-top:8px;border-top:1px dashed var(--linea);font-size:10px;color:#94a3b8;line-height:1.4}
+
+  /* ---------- Vistas rápidas ---------- */
+  #vistas{
+    position:absolute;top:14px;right:56px;z-index:1000;display:flex;gap:6px;flex-wrap:wrap;
+    max-width:calc(100% - 90px);justify-content:flex-end;
+  }
+  #vistas button{
+    font:inherit;font-size:11px;font-weight:600;color:#334155;background:rgba(255,255,255,.95);
+    border:1px solid var(--linea);border-radius:999px;padding:5px 11px;cursor:pointer;
+    box-shadow:0 2px 8px rgba(15,23,42,.08);transition:.15s;
+  }
+  #vistas button:hover{background:#0f172a;color:#fff;border-color:#0f172a}
+
+  /* ---------- Pie ---------- */
+  footer{
+    position:absolute;right:56px;bottom:14px;z-index:1000;
+    background:rgba(255,255,255,.92);border:1px solid var(--linea);border-radius:8px;
+    padding:5px 10px;font-size:10.5px;color:var(--gris);font-variant-numeric:tabular-nums;
+    box-shadow:0 2px 8px rgba(15,23,42,.08);
+  }
+
+  /* ---------- Popups ---------- */
+  .leaflet-popup-content-wrapper{border-radius:10px;box-shadow:0 8px 28px rgba(15,23,42,.18)}
+  .leaflet-popup-content{margin:12px 14px;font-size:12px;line-height:1.5}
+  .pop-t{font-size:13.5px;font-weight:700;margin:0 0 2px;letter-spacing:-.01em}
+  .pop-b{display:inline-block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;
+    padding:2px 7px;border-radius:999px;margin-bottom:8px}
+  .pop-tab{width:100%;border-collapse:collapse}
+  .pop-tab td{padding:2px 0;vertical-align:top;font-size:11.5px}
+  .pop-tab td:first-child{color:#94a3b8;padding-right:10px;white-space:nowrap}
+  .pop-c{font-family:Consolas,monospace;font-size:10.5px;color:#64748b}
+
+  .pl-icon{background:none;border:none}
+  .pl{display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;
+    background:#fff;border:1.5px solid var(--aire);color:var(--aire);font-size:12px;line-height:1;
+    box-shadow:0 1px 4px rgba(15,23,42,.3)}
+
+  .leaflet-control-layers{border:1px solid var(--linea)!important;border-radius:10px!important;
+    box-shadow:0 4px 16px rgba(15,23,42,.10)!important;font-size:11.5px}
+
+  /* ---------- Carga / error ---------- */
+  #capa-estado{position:absolute;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;
+    background:rgba(248,250,252,.86);backdrop-filter:blur(3px)}
+  #capa-estado.oculto{display:none}
+  .tarjeta{background:#fff;border:1px solid var(--linea);border-radius:14px;padding:22px 26px;
+    box-shadow:0 12px 36px rgba(15,23,42,.12);text-align:center;max-width:360px}
+  .spinner{width:26px;height:26px;margin:0 auto 12px;border:3px solid #e2e8f0;border-top-color:#0f172a;
+    border-radius:50%;animation:giro .8s linear infinite}
+  @keyframes giro{to{transform:rotate(360deg)}}
+  .tarjeta h2{margin:0 0 6px;font-size:14px}
+  .tarjeta p{margin:0;font-size:12px;color:var(--gris);line-height:1.5}
+  .tarjeta.error h2{color:#b91c1c}
+  .tarjeta code{display:block;margin-top:10px;padding:8px;background:#f8fafc;border:1px solid var(--linea);
+    border-radius:6px;font-size:10.5px;color:#475569;text-align:left;word-break:break-word}
+  .tarjeta button{margin-top:14px;font:inherit;font-size:12px;font-weight:600;padding:7px 14px;border-radius:8px;
+    border:1px solid #0f172a;background:#0f172a;color:#fff;cursor:pointer}
+
+  @media (max-width:640px){
+    header{max-width:calc(100% - 76px);padding:10px 12px}
+    header h1{font-size:13px}
+    #leyenda{width:210px;font-size:11px}
+    #vistas{display:none}
+    footer{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<header>
+  <h1>Capas geoespaciales · Ecuador</h1>
+  <p>Poblados, zona urbana y aeropuertos · WGS 84 (EPSG:4326)</p>
+  <div class="chips">
+    <span class="chip">Poblados <b id="c-pob">—</b></span>
+    <span class="chip">Áreas urbanas <b id="c-urb">—</b></span>
+    <span class="chip">Aeropuertos <b id="c-aer">—</b></span>
+  </div>
+  <div class="barra">
+    <span class="chip vivo"><i class="punto"></i> Datos en vivo desde Supabase</span>
+    <span id="actualizado"></span>
+  </div>
+</header>
+
+<div id="vistas">
+  <button data-v="pais">Todo el país</button>
+  <button data-v="gye">Guayaquil</button>
+  <button data-v="uio">Quito</button>
+  <button data-v="cue">Cuenca</button>
+  <button data-v="gal">Galápagos</button>
+  <button id="recargar" title="Volver a consultar Supabase">↻ Actualizar</button>
+</div>
+
+<div id="leyenda">
+  <div class="cab" id="leyenda-cab">
+    <span>Simbología</span><span id="leyenda-flecha">▾</span>
+  </div>
+  <div class="cuerpo">
+    <div class="grupo">
+      <h3><i class="muestra area"></i> Zona urbana</h3>
+      <div class="fila"><i class="muestra area"></i><span class="etq">Área urbana consolidada</span><span class="num" id="n-urb"></span></div>
+    </div>
+    <div class="grupo">
+      <h3>Poblados <span style="font-weight:400;color:#94a3b8">(jerarquía)</span></h3>
+      <div id="leyenda-poblados"></div>
+    </div>
+    <div class="grupo">
+      <h3>Aeropuertos</h3>
+      <div class="fila"><i class="muestra avion">✈</i><span class="etq">Aeródromo / aeropuerto</span><span class="num" id="n-aer"></span></div>
+    </div>
+    <div class="nota">
+      Tamaño y color de los puntos = jerarquía del asentamiento. Polígonos = huella urbana.
+      Símbolo de aviación = aeropuertos. Fuente: PostGIS / Supabase.
+    </div>
+  </div>
+</div>
+
+<footer id="coords">—</footer>
+
+<div id="capa-estado">
+  <div class="tarjeta" id="tarjeta-estado">
+    <div class="spinner" id="spinner"></div>
+    <h2 id="estado-titulo">Cargando capas…</h2>
+    <p id="estado-texto">Consultando Supabase (PostGIS).</p>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  /* ============ Configuración de Supabase ============ */
+  var SUPABASE_URL = "https://rlszonhgffbsxnvqcsez.supabase.co";
+  var SUPABASE_KEY = "sb_publishable_chcASL-1wwaxJhx_bn_UHA_utB9ctxL"; // key pública (solo lectura)
+  var RPC = "/rest/v1/rpc/capas_geoportal";
+
+  var estado = document.getElementById("capa-estado");
+  var titulo = document.getElementById("estado-titulo");
+  var texto  = document.getElementById("estado-texto");
+  var spinner = document.getElementById("spinner");
+
+  if (typeof L === "undefined") {
+    spinner.style.display = "none";
+    document.getElementById("tarjeta-estado").classList.add("error");
+    titulo.textContent = "No se pudo cargar Leaflet";
+    texto.textContent = "El visor necesita internet para cargar la librería de mapas (unpkg.com).";
+    return;
+  }
+
+  /* ============ Mapa ============ */
+  var map = L.map("map", { zoomControl: false, preferCanvas: true, minZoom: 3 })
+             .setView([-1.6, -78.4], 7);
+  L.control.zoom({ position: "topright" }).addTo(map);
+  L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
+
+  var baseClaro = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 19, maxNativeZoom: 16,
+      attribution: "Esri, HERE, Garmin, &copy; OpenStreetMap contributors" }
+  );
+  var baseSatelite = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 19, attribution: "Esri, Maxar, Earthstar Geographics" }
+  );
+  var sinFondo = L.layerGroup();
+  baseClaro.addTo(map);
+
+  /* ============ Simbología ============ */
+  var JERARQUIA = {
+    "Capital Provincial":  { r: 8.5, color: "#08306B" },
+    "Cabecera Cantonal":   { r: 6.2, color: "#2171B5" },
+    "Cabecera Parroquial": { r: 4.4, color: "#4292C6" },
+    "Recinto":             { r: 2.8, color: "#9ECAE1" }
+  };
+  function estiloPoblado(tipo){
+    return JERARQUIA[tipo] || { r: 2.6, color: "#B0C4DE" };
+  }
+  function colorBadge(tipo){
+    var c = estiloPoblado(tipo).color;
+    return "background:" + c + "1f;color:" + c + ";border:1px solid " + c + "55";
+  }
+
+  /* ============ Utilidades ============ */
+  function esc(s){
+    return String(s == null ? "" : s)
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+      .replace(/"/g,"&quot;");
+  }
+  function fila(etq, val){
+    if (val === null || val === undefined || val === "" || val === "None") return "";
+    return "<tr><td>" + etq + "</td><td>" + val + "</td></tr>";
+  }
+  function coord(lat, lon){
+    if (lat == null || lon == null) return "";
+    return Number(lat).toFixed(5) + ", " + Number(lon).toFixed(5);
+  }
+  function num(n){ return Number(n).toLocaleString("es-EC"); }
+
+  /* ============ Capas ============ */
+  var zonaUrbana = null, poblados = null, aeropuertos = null;
+
+  function crearZonaUrbana(fc){
+    return L.geoJSON(fc, {
+      style: { color:"#B45309", weight:0.8, opacity:0.95, fillColor:"#F0A63C", fillOpacity:0.38 },
+      onEachFeature: function(f, layer){
+        var p = f.properties || {};
+        layer.bindPopup(
+          '<div class="pop-t">' + esc(p.nam || "Área urbana sin nombre") + '</div>' +
+          '<span class="pop-b" style="background:#F0A63C33;color:#B45309;border:1px solid #B4530955">' +
+            esc(p.txt || "Área urbana") + '</span>' +
+          '<table class="pop-tab">' +
+            fila("Área", p.area_ha != null ? num(p.area_ha) + " ha" : "") +
+            fila("Precisión", esc(p.acc_desc)) +
+            fila("Código", '<span class="pop-c">' + esc(p.nute) + '</span>') +
+            fila("ID", p.id) +
+          '</table>'
+        );
+        layer.on("mouseover", function(){ this.setStyle({ fillOpacity:0.55, weight:1.6 }); });
+        layer.on("mouseout", function(){ zonaUrbana.resetStyle(this); });
+      }
+    });
+  }
+
+  function crearPoblados(fc){
+    return L.geoJSON(fc, {
+      pointToLayer: function(f, latlng){
+        var e = estiloPoblado(f.properties.tipo);
+        return L.circleMarker(latlng, {
+          radius: e.r, color: "#ffffff", weight: 1.4, fillColor: e.color, fillOpacity: 0.95
+        });
+      },
+      onEachFeature: function(f, layer){
+        var p = f.properties || {};
+        layer.bindTooltip(esc(p.nombre || "Sin nombre"), { direction:"top", offset:[0,-4] });
+        layer.bindPopup(
+          '<div class="pop-t">' + esc(p.nombre || "Sin nombre") + '</div>' +
+          '<span class="pop-b" style="' + colorBadge(p.tipo) + '">' + esc(p.tipo || "Poblado") + '</span>' +
+          '<table class="pop-tab">' +
+            fila("Provincia", esc(p.provincia)) +
+            fila("Coordenadas", coord(p.latitud, p.longitud)) +
+            fila("Código", '<span class="pop-c">' + esc(p.f_code) + '</span>') +
+            fila("País", esc(p.soc)) +
+            fila("ID", p.id) +
+          '</table>'
+        );
+        layer.on("mouseover", function(){ this.setStyle({ weight:2.4 }); });
+        layer.on("mouseout", function(){ this.setStyle({ weight:1.4 }); });
+      }
+    });
+  }
+
+  var iconoAvion = L.divIcon({
+    className: "pl-icon",
+    html: '<div class="pl">✈</div>',
+    iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -11]
+  });
+
+  function crearAeropuertos(fc){
+    return L.geoJSON(fc, {
+      pointToLayer: function(f, latlng){ return L.marker(latlng, { icon: iconoAvion, riseOnHover: true }); },
+      onEachFeature: function(f, layer){
+        var p = f.properties || {};
+        var c = f.geometry.coordinates;
+        layer.bindTooltip(esc(p.nombre || "Aeropuerto sin nombre"), { direction:"top", offset:[0,-8] });
+        layer.bindPopup(
+          '<div class="pop-t">' + esc(p.nombre || "Aeropuerto sin nombre") + '</div>' +
+          '<span class="pop-b" style="background:#7B1FA21f;color:#7B1FA2;border:1px solid #7B1FA255">' +
+            esc(p.uso || "Aeropuerto") + '</span>' +
+          '<table class="pop-tab">' +
+            fila("Coordenadas", coord(c[1], c[0])) +
+            fila("Código", '<span class="pop-c">' + esc(p.f_code) + '</span>') +
+            fila("País", esc(p.soc)) +
+            fila("ID", p.id) +
+          '</table>'
+        );
+      }
+    });
+  }
+
+  /* ============ Leyenda dinámica ============ */
+  function pintarLeyenda(fcPoblados, nUrb, nAer){
+    var feats = (fcPoblados && fcPoblados.features) || [];
+    var conteo = {};
+    feats.forEach(function(f){
+      var t = f.properties.tipo || "Otro";
+      conteo[t] = (conteo[t] || 0) + 1;
+    });
+    var orden = Object.keys(JERARQUIA).concat(
+      Object.keys(conteo).filter(function(k){ return !JERARQUIA[k]; })
+    );
+    var html = "";
+    orden.forEach(function(tipo){
+      if (!conteo[tipo]) return;
+      var e = estiloPoblado(tipo);
+      html += '<div class="fila">' +
+        '<i class="muestra pt" style="width:' + (e.r*2) + 'px;height:' + (e.r*2) + 'px;background:' + e.color + '"></i>' +
+        '<span class="etq">' + esc(tipo) + '</span>' +
+        '<span class="num">' + num(conteo[tipo]) + '</span>' +
+      '</div>';
+    });
+    document.getElementById("leyenda-poblados").innerHTML = html;
+
+    document.getElementById("c-pob").textContent = num(feats.length);
+    document.getElementById("c-urb").textContent = num(nUrb);
+    document.getElementById("c-aer").textContent = num(nAer);
+    document.getElementById("n-urb").textContent = num(nUrb);
+    document.getElementById("n-aer").textContent = num(nAer);
+  }
+
+  /* ============ Grupos y control de capas ============ */
+  var controlCapas = null;
+
+  function montarCapas(datos){
+    if (zonaUrbana)    map.removeLayer(zonaUrbana);
+    if (poblados)      map.removeLayer(poblados);
+    if (aeropuertos)   map.removeLayer(aeropuertos);
+    if (controlCapas)  map.removeControl(controlCapas);
+
+    var fcPob = datos.poblados || { type:"FeatureCollection", features:[] };
+    var fcUrb = datos.zona_urbana || { type:"FeatureCollection", features:[] };
+    var fcAer = datos.aeropuertos || { type:"FeatureCollection", features:[] };
+
+    zonaUrbana  = crearZonaUrbana(fcUrb);
+    poblados    = crearPoblados(fcPob);
+    aeropuertos = crearAeropuertos(fcAer);
+
+    zonaUrbana.addTo(map);
+    poblados.addTo(map);
+    aeropuertos.addTo(map);
+
+    controlCapas = L.control.layers(
+      { "Mapa claro": baseClaro, "Satélite": baseSatelite, "Sin fondo": sinFondo },
+      { "Zona urbana": zonaUrbana, "Poblados": poblados, "Aeropuertos": aeropuertos },
+      { position: "topright", collapsed: false }
+    ).addTo(map);
+
+    pintarLeyenda(fcPob, fcUrb.features.length, fcAer.features.length);
+  }
+
+  /* ============ Carga desde Supabase ============ */
+  function mostrarError(msg, detalle){
+    estado.classList.remove("oculto");
+    spinner.style.display = "none";
+    var tarjeta = document.getElementById("tarjeta-estado");
+    tarjeta.classList.add("error");
+    titulo.textContent = "No se pudieron cargar las capas";
+    texto.textContent = msg;
+    var prev = tarjeta.querySelector("code");
+    if (prev) prev.remove();
+    if (detalle) {
+      var code = document.createElement("code");
+      code.textContent = detalle;
+      tarjeta.appendChild(code);
+    }
+    var btn = tarjeta.querySelector("button");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.textContent = "Reintentar";
+      btn.addEventListener("click", cargar);
+      tarjeta.appendChild(btn);
+    }
+  }
+
+  function ocultarEstado(){ estado.classList.add("oculto"); }
+
+  var cargando = false;
+  async function cargar(){
+    if (cargando) return;
+    cargando = true;
+
+    estado.classList.remove("oculto");
+    spinner.style.display = "";
+    var tarjeta = document.getElementById("tarjeta-estado");
+    tarjeta.classList.remove("error");
+    titulo.textContent = "Cargando capas…";
+    texto.textContent = "Consultando Supabase (PostGIS).";
+    var code = tarjeta.querySelector("code");
+    if (code) code.remove();
+    var btn = tarjeta.querySelector("button");
+    if (btn) btn.remove();
+    var btnRef = document.getElementById("recargar");
+    if (btnRef) btnRef.disabled = true;
+
+    try {
+      var res = await fetch(SUPABASE_URL + RPC, {
+        method: "POST",
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": "Bearer " + SUPABASE_KEY,
+          "Content-Type": "application/json"
+        },
+        body: "{}"
+      });
+
+      if (!res.ok) {
+        var detalle = "";
+        try { detalle = await res.text(); } catch (e) {}
+        if (res.status === 401 || res.status === 403) {
+          throw new Error("Acceso denegado (HTTP " + res.status + "). Revisa permisos de la función en Supabase.");
+        }
+        throw new Error("Respuesta HTTP " + res.status);
+      }
+
+      var datos = await res.json();
+      montarCapas(datos);
+      ocultarEstado();
+
+      var ahora = new Date();
+      document.getElementById("actualizado").textContent =
+        "Actualizado " + ahora.toLocaleTimeString("es-EC", { hour:"2-digit", minute:"2-digit" });
+    } catch (err) {
+      mostrarError(
+        "Comprueba tu conexión y los permisos de lectura en Supabase.",
+        String(err && err.message ? err.message : err)
+      );
+    } finally {
+      cargando = false;
+      if (btnRef) btnRef.disabled = false;
+    }
+  }
+
+  /* ============ Interacciones ============ */
+  var VISTAS = {
+    pais: { b: [[-5.2, -91.6], [1.7, -75.0]] },
+    gye:  { c: [-2.17, -79.92], z: 12 },
+    uio:  { c: [-0.19, -78.49], z: 12 },
+    cue:  { c: [-2.90, -79.01], z: 12 },
+    gal:  { c: [-0.65, -90.35], z: 8 }
+  };
+  document.querySelectorAll("#vistas button[data-v]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var v = VISTAS[btn.dataset.v];
+      if (v.b) map.fitBounds(v.b, { padding: [30, 30] });
+      else map.setView(v.c, v.z);
+    });
+  });
+  var btnRecargar = document.getElementById("recargar");
+  if (btnRecargar) btnRecargar.addEventListener("click", cargar);
+
+  document.getElementById("leyenda-cab").addEventListener("click", function(){
+    var el = document.getElementById("leyenda");
+    el.classList.toggle("plegada");
+    document.getElementById("leyenda-flecha").textContent =
+      el.classList.contains("plegada") ? "▸" : "▾";
+  });
+
+  var pie = document.getElementById("coords");
+  map.on("mousemove", function(ev){
+    pie.textContent = "Lat " + ev.latlng.lat.toFixed(5) + "  ·  Lon " + ev.latlng.lng.toFixed(5);
+  });
+  map.on("mouseout", function(){ pie.textContent = "—"; });
+
+  map.fitBounds([[-5.2, -81.2], [1.5, -75.1]], { padding: [20, 20] });
+
+  /* ============ Arranque ============ */
+  cargar();
+})();
+</script>
+</body>
+</html>
